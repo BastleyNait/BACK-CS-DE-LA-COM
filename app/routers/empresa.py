@@ -38,17 +38,8 @@ router = APIRouter(prefix="/empresa", tags=["empresa"])
 
 
 def _to_empresa_out(e: Empresa) -> EmpresaOut:
-    return EmpresaOut(
-        id=e.id,
-        practicanteId=e.practicante_id,
-        razonSocial=e.razon_social,
-        ruc=e.ruc,
-        direccion=e.direccion,
-        sector=e.sector,
-        telefono=e.telefono,
-        email=e.email,
-        fechaRegistro=e.created_at.isoformat() if e.created_at else "",
-    )
+    from app.routers.jornadas import _empresa_out
+    return _empresa_out(e)
 
 
 def _to_supervisor_out(s: Supervisor) -> SupervisorOut:

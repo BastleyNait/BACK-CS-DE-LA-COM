@@ -267,6 +267,63 @@ class EmpresaOut(BaseModel):
     telefono: str
     email: str
     fechaRegistro: str
+    latitud: Optional[float] = None
+    longitud: Optional[float] = None
+    radio: int = 150
+    ubicacionFecha: Optional[str] = None
+
+
+class UbicacionRequest(BaseModel):
+    latitud: float = Field(ge=-90, le=90)
+    longitud: float = Field(ge=-180, le=180)
+    precision: float = Field(ge=0, le=100000)
+
+
+class UbicacionAdminRequest(BaseModel):
+    latitud: Optional[float] = Field(default=None, ge=-90, le=90)
+    longitud: Optional[float] = Field(default=None, ge=-180, le=180)
+    radio: StrictInt = Field(ge=50, le=1000)
+
+    @model_validator(mode="after")
+    def both_or_none(self):
+        if (self.latitud is None) != (self.longitud is None):
+            raise ValueError("Indica latitud y longitud, o ninguna para borrar la ubicación.")
+        return self
+
+
+class MarcarJornadaRequest(UbicacionRequest):
+    solicitudId: str = Field(pattern=r"^[a-zA-Z0-9-]{16,80}$")
+    descripcion: Optional[str] = Field(default=None, max_length=2000)
+
+
+class CentroJornadaOut(BaseModel):
+    id: str
+    nombre: str
+    direccion: str
+    latitud: Optional[float]
+    longitud: Optional[float]
+    radio: int
+
+
+class JornadaOut(BaseModel):
+    id: str
+    practicaId: str
+    estado: Literal["ABIERTA", "CERRADA", "ANULADA"]
+    entrada: str
+    distanciaEntrada: int
+    salida: Optional[str] = None
+    distanciaSalida: Optional[int] = None
+    minutos: Optional[int] = None
+    registroId: Optional[str] = None
+
+
+class EstadoJornadaOut(BaseModel):
+    practicaId: str
+    practicaEstado: str
+    centro: Optional[CentroJornadaOut]
+    abierta: Optional[JornadaOut]
+    recientes: list[JornadaOut]
+    ahora: str
 
 
 class CreateEmpresaRequest(BaseModel):
@@ -331,7 +388,7 @@ class PracticaOut(BaseModel):
     aulaNombre: str
     periodo: str
     empresaId: Optional[str] = None
-    horasAcumuladas: int
+    horasAcumuladas: float
     horasMinimas: int
     estado: PracticaEstado
     fechaInicio: str
@@ -348,17 +405,34 @@ class RegistroHorasOut(BaseModel):
     id: str
     practicaId: str
     fecha: str
-    horas: int
+    horas: float
+    minutos: int = 0
     descripcion: str
     estadoValidacion: RegistroHorasEstado
     revision: int
     observacion: str
+    jornada: Optional["JornadaResumenOut"] = None
+
+
+class JornadaResumenOut(BaseModel):
+    """Evidencia GPS de una actividad creada al marcar la salida."""
+
+    id: str
+    entrada: str
+    salida: str
+    distanciaEntrada: int
+    distanciaSalida: int
+
+
+RegistroHorasOut.model_rebuild()
 
 
 class RegistrarHorasRequest(BaseModel):
     """Idéntico a RegistrarHorasPayload del frontend."""
 
-    horas: StrictInt = Field(ge=1, le=24)
+    # `minutos` es la duración total; `horas` (entero) se conserva para clientes anteriores.
+    horas: Optional[StrictInt] = Field(default=None, ge=0, le=24)
+    minutos: Optional[StrictInt] = Field(default=None, ge=1, le=1440)
     descripcion: str = Field(min_length=1, max_length=2000)
     fecha: Optional[str] = None
     solicitudId: Optional[str] = Field(default=None, pattern=r"^[a-zA-Z0-9-]{16,80}$")
@@ -370,6 +444,18 @@ class RegistrarHorasRequest(BaseModel):
         if not value:
             raise ValueError("Describe la actividad realizada.")
         return value
+
+    @model_validator(mode="after")
+    def duration_required(self):
+        total = self.minutos if self.minutos is not None else (self.horas or 0) * 60
+        if not 1 <= total <= 1440:
+            raise ValueError("Indica una duración entre 1 minuto y 24 horas.")
+        self.minutos = total
+        return self
+
+    @property
+    def total_horas(self) -> float:
+        return self.minutos / 60
 
 
 class CorregirHorasRequest(RegistrarHorasRequest):
@@ -464,7 +550,7 @@ class MetaOut(BaseModel):
     practicanteNombre: str
     tipo: MetaTipo
     cantidadObjetivo: int
-    cantidadAlcanzada: int
+    cantidadAlcanzada: float
     descripcion: Optional[str] = None
     creadoPor: str
     fechaCreacion: str
@@ -566,7 +652,7 @@ class ResumenAdminOut(BaseModel):
 
 class ResumenEmpresaOut(BaseModel):
     practicantesActivos: int
-    horasPorValidar: int
+    horasPorValidar: float
     evaluacionesPendientes: int
     cumplimientoPromedio: Optional[int] = None
 
@@ -652,7 +738,7 @@ class LibroAlumnoOut(BaseModel):
     notas: dict[str, Optional[int]]  # tareaId -> nota (o None)
     promedio: Optional[float]
     asistenciaPct: Optional[int]
-    horas: int
+    horas: float
 
 
 class LibroCalificacionesOut(BaseModel):
@@ -682,7 +768,7 @@ class SeguimientoOut(BaseModel):
     empresaNombre: Optional[str]
     promedio: Optional[float]
     asistenciaPct: Optional[int]
-    horasAcumuladas: int
+    horasAcumuladas: float
     horasMinimas: int
     progreso: int
     estadoPractica: Optional[str]

@@ -2,7 +2,20 @@
 from datetime import datetime, date, time, timezone, timedelta
 from fastapi import HTTPException
 from app.models.models import Auditoria, HistorialHoras
-from app.schemas.schemas import RegistroHorasOut
+from app.schemas.schemas import JornadaResumenOut, RegistroHorasOut
+
+
+def minutes(value) -> int:
+    return int(round((value or 0) * 60))
+
+
+def fmt_horas(value) -> str:
+    """4.5 -> '4 h 30 min'; 0.9833 -> '59 min'; 8 -> '8 h'."""
+    total = minutes(value)
+    h, m = divmod(total, 60)
+    if h and m:
+        return f"{h} h {m} min"
+    return f"{h} h" if h else f"{m} min"
 
 
 def activity_date(value):
@@ -25,9 +38,12 @@ def activity_date(value):
 
 
 def to_record(r):
+    j = r.jornada if r.id else None
+    evidence = JornadaResumenOut(id=j.id, entrada=j.entrada.isoformat(), salida=j.salida.isoformat(),
+        distanciaEntrada=round(j.entrada_distancia), distanciaSalida=round(j.salida_distancia)) if j is not None and j.salida else None
     return RegistroHorasOut(id=r.id, practicaId=r.practica_id, fecha=r.fecha.isoformat(),
-        horas=r.horas, descripcion=r.descripcion, estadoValidacion=r.estado_validacion.value,
-        revision=r.revision, observacion=r.observacion)
+        horas=r.horas, minutos=minutes(r.horas), descripcion=r.descripcion, estadoValidacion=r.estado_validacion.value,
+        revision=r.revision, observacion=r.observacion, jornada=evidence)
 
 
 def track_change(db, user, registro, accion, antes=None):
@@ -38,5 +54,5 @@ def track_change(db, user, registro, accion, antes=None):
         user_id=user.id, user_nombre=nombre, accion=accion,
         antes=antes.model_dump_json() if antes else None, despues=despues.model_dump_json()))
     db.add(Auditoria(user_id=user.id, user_nombre=nombre, accion=f"HORAS_{accion}",
-        detalle=f"{accion.capitalize()} de actividad {registro.id}: {registro.horas} h; "
+        detalle=f"{accion.capitalize()} de actividad {registro.id}: {fmt_horas(registro.horas)}; "
                 f"{registro.estado_validacion.value}. " + registro.observacion))

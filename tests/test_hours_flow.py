@@ -118,7 +118,7 @@ class HoursFlowTests(unittest.TestCase):
         self.expect_status(404, corregir_horas, "p1", created.id, payload, self.db, self.users["other"])
         self.expect_status(404, corregir_horas, "p1", "missing", payload, self.db, self.users["student"])
         revisar_horas(created.id, RevisarHorasRequest(estadoValidacion="RECHAZADO", revision=0, observacion="Revisar"), self.db, self.users["supervisor"])
-        unchanged = CorregirHorasRequest(revision=1, fecha=created.fecha[:10], horas=created.horas, descripcion=created.descripcion)
+        unchanged = CorregirHorasRequest(revision=1, fecha=created.fecha[:10], minutos=created.minutos, descripcion=created.descripcion)
         self.expect_status(422, corregir_horas, "p1", created.id, unchanged, self.db, self.users["student"])
         self.db.get(Practica, "p1").estado = PracticaEstadoEnum.CERRADA
         self.db.commit()

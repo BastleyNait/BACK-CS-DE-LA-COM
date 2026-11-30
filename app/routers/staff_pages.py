@@ -288,9 +288,15 @@ def practice_detail(practica_id: str, db: Session = Depends(get_db), current_use
 
 
 def _horas_out(r):
-    return {'id': r.id, 'practicaId': r.practica_id, 'fecha': r.fecha.isoformat() if r.fecha else None, 'horas': r.horas,
+    from app.core.hours import minutes
+    out = {'id': r.id, 'practicaId': r.practica_id, 'fecha': r.fecha.isoformat() if r.fecha else None, 'horas': r.horas,
         'descripcion': r.descripcion, 'estadoValidacion': r.estado_validacion.value,
         'revision': r.revision, 'observacion': r.observacion}
+    j = r.jornada
+    out['minutos'] = minutes(r.horas)
+    out['jornada'] = {'id': j.id, 'entrada': j.entrada.isoformat(), 'salida': j.salida.isoformat(),
+        'distanciaEntrada': round(j.entrada_distancia), 'distanciaSalida': round(j.salida_distancia)} if j is not None and j.salida else None
+    return out
 
 
 @router.get('/practicas/{practica_id}/horas/pagina')

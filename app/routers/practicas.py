@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.core.deps import get_current_user
-from app.core.hours import activity_date, to_record as _to_registro_out, track_change
+from app.core.hours import activity_date, minutes, to_record as _to_registro_out, track_change
 import json
 from app.core.practice_access import require_practice, visible_practices, sync_hours
 from app.db.session import get_db
@@ -213,14 +213,14 @@ def registrar_horas(
     existente = db.get(RegistroHoras, registro_id)
     if existente:
         existing_day = existente.fecha.replace(tzinfo=timezone.utc) if existente.fecha.tzinfo is None else existente.fecha
-        if (existente.practica_id != practica_id or existente.horas != payload.horas
+        if (existente.practica_id != practica_id or minutes(existente.horas) != payload.minutos
                 or existente.descripcion != payload.descripcion or existing_day != fecha):
             raise HTTPException(409, "La solicitud ya se usó con otros datos.")
         return RegistrarHorasResponse(practica=_to_practica_out(practica), registro=_to_registro_out(existente))
     if practica.estado == PracticaEstadoEnum.CERRADA:
         raise HTTPException(409, "La práctica está cerrada.")
     registro = RegistroHoras(id=registro_id, practica_id=practica_id, fecha=fecha,
-                             horas=payload.horas, descripcion=payload.descripcion,
+                             horas=payload.total_horas, descripcion=payload.descripcion,
                              estado_validacion=RegistroHorasEstadoEnum.PENDIENTE)
     db.add(registro)
     sync_hours(db, practica)
@@ -241,15 +241,15 @@ def corregir_horas(practica_id: str, registro_id: str, payload: CorregirHorasReq
         raise HTTPException(404, "Registro no disponible.")
     actual_fecha = registro.fecha.replace(tzinfo=timezone.utc) if registro.fecha.tzinfo is None else registro.fecha
     if (registro.revision == payload.revision + 1 and registro.estado_validacion == RegistroHorasEstadoEnum.PENDIENTE
-            and registro.horas == payload.horas and registro.descripcion == payload.descripcion and actual_fecha == fecha):
+            and minutes(registro.horas) == payload.minutos and registro.descripcion == payload.descripcion and actual_fecha == fecha):
         return _to_registro_out(registro)
     if (registro.revision != payload.revision or registro.estado_validacion != RegistroHorasEstadoEnum.RECHAZADO
             or practica.estado == PracticaEstadoEnum.CERRADA):
         raise HTTPException(409, "La actividad cambió, ya fue reenviada o la práctica está cerrada. Consulta la bitácora.")
-    if registro.horas == payload.horas and registro.descripcion == payload.descripcion and actual_fecha == fecha:
+    if minutes(registro.horas) == payload.minutos and registro.descripcion == payload.descripcion and actual_fecha == fecha:
         raise HTTPException(422, "Modifica la actividad antes de reenviarla.")
     antes = _to_registro_out(registro)
-    registro.fecha, registro.horas, registro.descripcion = fecha, payload.horas, payload.descripcion
+    registro.fecha, registro.horas, registro.descripcion = fecha, payload.total_horas, payload.descripcion
     registro.estado_validacion = RegistroHorasEstadoEnum.PENDIENTE
     registro.observacion = ""
     registro.revision += 1

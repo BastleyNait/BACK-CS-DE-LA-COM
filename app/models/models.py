@@ -5,6 +5,7 @@ from sqlalchemy import (
     Column,
     DateTime,
     Enum,
+    Float,
     ForeignKey,
     Integer,
     JSON,
@@ -307,6 +308,12 @@ class Empresa(Base):
         default=lambda: datetime.now(timezone.utc),
         server_default=func.now(),
     )
+    # Ubicación del centro para la asistencia por GPS (incremento 41).
+    latitud = Column(Float, nullable=True)
+    longitud = Column(Float, nullable=True)
+    radio_m = Column(Integer, nullable=False, default=150, server_default="150")
+    ubicacion_fecha = Column(DateTime(timezone=True), nullable=True)
+    ubicacion_por = Column(String(200), nullable=True)
 
     practicante = relationship("User")
     supervisor = relationship("Supervisor", back_populates="empresa", uselist=False)
@@ -345,7 +352,7 @@ class Practica(Base):
     aula_id = Column(String, ForeignKey("aulas.id"), nullable=False, index=True)
     periodo = Column(String(20), nullable=False)
     empresa_id = Column(String, ForeignKey("empresas.id"), nullable=True)
-    horas_acumuladas = Column(Integer, nullable=False, default=0)
+    horas_acumuladas = Column(Float, nullable=False, default=0)
     horas_minimas = Column(Integer, nullable=False, default=360)
     estado = Column(
         Enum(PracticaEstadoEnum),
@@ -378,7 +385,8 @@ class RegistroHoras(Base):
         default=lambda: datetime.now(timezone.utc),
         server_default=func.now(),
     )
-    horas = Column(Integer, nullable=False)
+    # Horas con fracción: minutos exactos / 60 (incremento 41).
+    horas = Column(Float, nullable=False)
     descripcion = Column(Text, nullable=False, default="")
     estado_validacion = Column(
         Enum(RegistroHorasEstadoEnum),
@@ -391,6 +399,31 @@ class RegistroHoras(Base):
     __table_args__ = (CheckConstraint("revision >= 0", name="ck_horas_revision"),)
 
     practica = relationship("Practica", back_populates="registros_horas")
+    jornada = relationship("Jornada", uselist=False, viewonly=True)
+
+
+class Jornada(Base):
+    """Jornada presencial en el centro: entrada y salida verificadas por GPS."""
+
+    __tablename__ = "jornadas"
+
+    id = Column(String, primary_key=True)
+    practica_id = Column(String, ForeignKey("practicas.id"), nullable=False, index=True)
+    entrada = Column(DateTime(timezone=True), nullable=False)
+    entrada_lat = Column(Float, nullable=False)
+    entrada_lng = Column(Float, nullable=False)
+    entrada_precision = Column(Float, nullable=False)
+    entrada_distancia = Column(Float, nullable=False)
+    salida = Column(DateTime(timezone=True), nullable=True)
+    salida_lat = Column(Float, nullable=True)
+    salida_lng = Column(Float, nullable=True)
+    salida_precision = Column(Float, nullable=True)
+    salida_distancia = Column(Float, nullable=True)
+    minutos = Column(Integer, nullable=True)
+    registro_id = Column(String, ForeignKey("registro_horas.id"), nullable=True, unique=True)
+    estado = Column(String(12), nullable=False, default="ABIERTA")  # ABIERTA | CERRADA | ANULADA
+
+    practica = relationship("Practica")
 
 
 class Notificacion(Base):

@@ -1,6 +1,7 @@
 """Un único circuito de requisitos, evaluación, cierre y copia documental."""
 import hashlib
 import json
+from app.core.hours import fmt_horas
 from datetime import datetime, timezone
 from fastapi import HTTPException
 from sqlalchemy import func
@@ -75,7 +76,7 @@ def build(db, practica, frozen=True, compact=False):
     required_tasks, required_targets = set(config["tareas"] if config else []), set(config["metas"] if config else [])
     if compact:
         hours = []
-        approved = int(db.query(func.coalesce(func.sum(RegistroHoras.horas), 0)).filter(
+        approved = float(db.query(func.coalesce(func.sum(RegistroHoras.horas), 0)).filter(
             RegistroHoras.practica_id == practica.id,
             RegistroHoras.estado_validacion == RegistroHorasEstadoEnum.VALIDADO).scalar())
     else:
@@ -113,7 +114,7 @@ def build(db, practica, frozen=True, compact=False):
         {"id": "matricula", "titulo": "Matrícula vigente en el aula", "cumplido": enrolled, "detalle": "Matriculado" if enrolled else "Solicita revisar la matrícula."},
         {"id": "centro", "titulo": "Centro y supervisor con acceso", "cumplido": bool(company and supervisor and supervisor.user_id), "detalle": company.razon_social if company else "Falta asociar un centro a la práctica."},
         {"id": "requisitos", "titulo": "Requisitos confirmados por el docente", "cumplido": config is not None, "detalle": config["motivo"] if config else "El docente debe confirmar qué tareas y metas exige este expediente."},
-        {"id": "horas", "titulo": "Horas validadas", "cumplido": approved >= practica.horas_minimas, "detalle": f"{approved} / {practica.horas_minimas} h; mínimo configurado para esta práctica."},
+        {"id": "horas", "titulo": "Horas validadas", "cumplido": approved >= practica.horas_minimas, "detalle": f"{fmt_horas(approved)} de {practica.horas_minimas} h; mínimo configurado para esta práctica."},
         {"id": "evaluacion", "titulo": "Evaluación favorable del supervisor", "cumplido": bool(current_assessment and assessment["conclusion"] == "FAVORABLE"), "detalle": "Evaluación favorable registrada" if current_assessment and assessment["conclusion"] == "FAVORABLE" else "Pendiente o requiere mejoras."},
         {"id": "tareas", "titulo": "Tareas exigidas y revisadas", "cumplido": required_tasks.issubset({t["id"] for t in task_rows}) and all(t["cumplida"] for t in selected_tasks), "detalle": f"{sum(t['cumplida'] for t in selected_tasks)} / {len(required_tasks)} tareas exigidas"},
         {"id": "metas", "titulo": "Metas exigidas completadas", "cumplido": required_targets.issubset({m["id"] for m in target_rows}) and all(m["cumplida"] for m in selected_targets), "detalle": f"{sum(m['cumplida'] for m in selected_targets)} / {len(required_targets)} metas exigidas"},

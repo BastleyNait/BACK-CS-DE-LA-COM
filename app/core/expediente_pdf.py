@@ -1,4 +1,5 @@
 """PDF sin archivos públicos: datos actuales o copia conservada al cerrar."""
+from app.core.hours import fmt_horas
 from io import BytesIO
 from xml.sax.saxutils import escape
 from reportlab.lib import colors
@@ -13,7 +14,7 @@ def document_lines(data):
         ("body", "CERRADO · Versión 1" if data["cierre"] else "EN CURSO · Documento de seguimiento"),
         ("heading", "Datos de la práctica"), ("body", f"Practicante: {p['practicanteNombre']}"),
         ("body", f"Aula: {p['aulaNombre']} · Periodo: {p['periodo']}"), ("body", f"Docente: {p['docenteNombre']}"),
-        ("body", f"Horas validadas: {p['horasValidadas']} / {p['horasMinimas']} h (mínimo configurado para esta práctica)."),
+        ("body", f"Horas validadas: {fmt_horas(p['horasValidadas'])} de {p['horasMinimas']} h (mínimo configurado para esta práctica)."),
         ("body", f"Centro: {company['nombre']} · RUC: {company['ruc']}" if company else "Centro sin asociar."),
         ("body", f"Dirección: {company['direccion']}" if company else ""),
         ("body", f"Supervisor: {supervisor['nombre']} · {supervisor['cargo']}" if supervisor else "Supervisor sin asociar."),
@@ -47,7 +48,7 @@ def document_lines(data):
         lines.append(("body", "Sin metas registradas."))
     lines.append(("heading", "Bitácora de actividades"))
     for item in data["horas"]:
-        lines += [("body", f"{item['fecha'][:10]} · {item['horas']} h · {item['estado']}"), ("body", item["descripcion"])]
+        lines += [("body", f"{item['fecha'][:10]} · {fmt_horas(item['horas'])} · {item['estado']}"), ("body", item["descripcion"])]
         if item["observacion"]:
             lines.append(("body", "Observación: " + item["observacion"]))
     if not data["horas"]:

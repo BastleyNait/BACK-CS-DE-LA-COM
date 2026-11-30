@@ -1,4 +1,5 @@
 """Avisos dentro de la app, en la misma transacción del evento académico."""
+from app.core.hours import fmt_horas
 from hashlib import sha256
 from app.core.push import queue_push
 from app.models.models import Inscripcion, Notificacion, NotificacionTipoEnum
@@ -25,5 +26,5 @@ def hours_notice(db, practice, record):
     approved = record.estado_validacion.value == "VALIDADO"
     add_notice(db, practice.practicante_id, f"hours:{record.id}:{record.revision}", "REVISION_HORAS",
         "Actividad validada" if approved else "Actividad por corregir",
-        f"Tu supervisor {'validó' if approved else 'solicitó corregir'} una actividad de {record.horas} h. Consulta su revisión.",
+        f"Tu supervisor {'validó' if approved else 'solicitó corregir'} una actividad de {fmt_horas(record.horas)}. Consulta su revisión.",
         {"tipo": "ACTIVIDAD", "practicaId": practice.id, "registroId": record.id})
