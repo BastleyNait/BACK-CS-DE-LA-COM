@@ -314,6 +314,8 @@ class Empresa(Base):
     radio_m = Column(Integer, nullable=False, default=150, server_default="150")
     ubicacion_fecha = Column(DateTime(timezone=True), nullable=True)
     ubicacion_por = Column(String(200), nullable=True)
+    ubicacion_origen = Column(String(8), nullable=True)  # GPS | MAPA | ADMIN
+    ubicacion_validada = Column(Integer, nullable=False, default=0, server_default="0")
 
     practicante = relationship("User")
     supervisor = relationship("Supervisor", back_populates="empresa", uselist=False)

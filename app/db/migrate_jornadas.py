@@ -23,8 +23,13 @@ def main():
             conn.execute(text(f'ALTER TABLE "{schema}".practicas ALTER COLUMN horas_acumuladas TYPE double precision'))
             for column, kind in (("latitud", "double precision"), ("longitud", "double precision"),
                                  ("radio_m", "integer NOT NULL DEFAULT 150"), ("ubicacion_fecha", "timestamptz"),
-                                 ("ubicacion_por", "varchar(200)")):
+                                 ("ubicacion_por", "varchar(200)"), ("ubicacion_origen", "varchar(8)"),
+                                 ("ubicacion_validada", "integer NOT NULL DEFAULT 0")):
                 conn.execute(text(f'ALTER TABLE "{schema}".empresas ADD COLUMN IF NOT EXISTS {column} {kind}'))
+        if pg:
+            # Las ubicaciones anteriores al incremento 42 se tomaron con GPS en el centro: quedan validadas.
+            conn.execute(text(f"""UPDATE "{schema}".empresas SET ubicacion_origen = 'GPS', ubicacion_validada = 1
+                                  WHERE latitud IS NOT NULL AND ubicacion_origen IS NULL"""))
         existed = inspect(conn).has_table(Jornada.__table__.name, schema=schema)
         Jornada.__table__.create(conn, checkfirst=True)
         if pg:

@@ -59,7 +59,9 @@ def centros_pagina(q: str = "", limite: int = Query(20, ge=1, le=40), cursor: st
                 "supervisorId": account.id if account else None, "supervisorEmail": account.email if account else None,
                 "aulas": [{"id": a.id, "nombre": a.nombre, "periodo": a.periodo} for a in aulas],
                 "latitud": centro.latitud, "longitud": centro.longitud, "radio": centro.radio_m or 150,
-                "ubicacionFecha": centro.ubicacion_fecha.isoformat() if centro.ubicacion_fecha else None}
+                "ubicacionFecha": centro.ubicacion_fecha.isoformat() if centro.ubicacion_fecha else None,
+                "ubicacionOrigen": centro.ubicacion_origen, "ubicacionValidada": bool(centro.ubicacion_validada),
+                "direccion": centro.direccion}
     return _alphabetic(query, func.lower(Empresa.razon_social), Empresa.id,
         f"centros-admin:{current_user.id}:{q}", limite, cursor, pack)
 

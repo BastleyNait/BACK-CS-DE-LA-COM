@@ -271,6 +271,8 @@ class EmpresaOut(BaseModel):
     longitud: Optional[float] = None
     radio: int = 150
     ubicacionFecha: Optional[str] = None
+    ubicacionOrigen: Optional[Literal["GPS", "MAPA", "ADMIN"]] = None
+    ubicacionValidada: bool = False
 
 
 class UbicacionRequest(BaseModel):
@@ -279,7 +281,20 @@ class UbicacionRequest(BaseModel):
     precision: float = Field(ge=0, le=100000)
 
 
+class UbicacionCentroRequest(UbicacionRequest):
+    """GPS: lectura en el centro (válida de inmediato). MAPA: punto elegido, pendiente de validación."""
+
+    origen: Literal["GPS", "MAPA"] = "GPS"
+    precision: float = Field(default=0, ge=0, le=100000)
+
+
+class ResolverMapaRequest(BaseModel):
+    texto: str = Field(min_length=3, max_length=2000)
+
+
 class UbicacionAdminRequest(BaseModel):
+    """Con coordenadas, la coordinación valida (o corrige y valida) la ubicación; sin ellas, la borra."""
+
     latitud: Optional[float] = Field(default=None, ge=-90, le=90)
     longitud: Optional[float] = Field(default=None, ge=-180, le=180)
     radio: StrictInt = Field(ge=50, le=1000)
@@ -303,6 +318,7 @@ class CentroJornadaOut(BaseModel):
     latitud: Optional[float]
     longitud: Optional[float]
     radio: int
+    validada: bool = True
 
 
 class JornadaOut(BaseModel):

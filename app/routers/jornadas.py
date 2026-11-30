@@ -3,10 +3,17 @@
 - El alumno fija una sola vez la ubicación de su centro estando allí; después solo la coordinación la corrige.
 - Entrada y salida se aceptan solo dentro del radio del centro. La hora la pone el servidor.
 - Al marcar la salida se crea una actividad en la bitácora con los minutos exactos, pendiente de validación.
-Rutas: /api/v1/empresa/mine/ubicacion, /api/v1/practicas/{id}/jornadas/*, /api/v1/admin/centros/{id}/ubicacion
+- Incremento 42: el alumno también puede elegir el punto en un mapa o pegar un enlace de Google Maps; esa
+  ubicación queda pendiente hasta que la coordinación la valide, y sin validar no permite marcar asistencia.
+Rutas: /api/v1/empresa/mine/ubicacion, /api/v1/empresa/ubicacion/resolver, /api/v1/practicas/{id}/jornadas/*,
+/api/v1/admin/centros/{id}/ubicacion
 """
+import re
 from datetime import datetime, timezone
 from math import asin, cos, radians, sin, sqrt
+from urllib.parse import unquote, urljoin, urlparse
+
+import requests
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
@@ -20,7 +27,7 @@ from app.models.models import (
 )
 from app.schemas.schemas import (
     CentroJornadaOut, EmpresaOut, EstadoJornadaOut, JornadaOut, MarcarJornadaRequest,
-    UbicacionAdminRequest, UbicacionRequest,
+    ResolverMapaRequest, UbicacionAdminRequest, UbicacionCentroRequest, UbicacionRequest,
 )
 
 router = APIRouter(tags=["jornadas"])
@@ -59,7 +66,8 @@ def _empresa_out(e: Empresa) -> EmpresaOut:
     return EmpresaOut(id=e.id, practicanteId=e.practicante_id, razonSocial=e.razon_social, ruc=e.ruc,
         direccion=e.direccion, sector=e.sector, telefono=e.telefono, email=e.email,
         fechaRegistro=e.created_at.isoformat() if e.created_at else "", latitud=e.latitud, longitud=e.longitud,
-        radio=e.radio_m or 150, ubicacionFecha=_iso(e.ubicacion_fecha))
+        radio=e.radio_m or 150, ubicacionFecha=_iso(e.ubicacion_fecha), ubicacionOrigen=e.ubicacion_origen,
+        ubicacionValidada=bool(e.ubicacion_validada))
 
 
 def _jornada_out(j: Jornada) -> JornadaOut:
@@ -76,7 +84,8 @@ def _estado(db, practica) -> EstadoJornadaOut:
     return EstadoJornadaOut(
         practicaId=practica.id, practicaEstado=practica.estado.value,
         centro=CentroJornadaOut(id=centro.id, nombre=centro.razon_social, direccion=centro.direccion,
-            latitud=centro.latitud, longitud=centro.longitud, radio=centro.radio_m or 150) if centro else None,
+            latitud=centro.latitud, longitud=centro.longitud, radio=centro.radio_m or 150,
+            validada=bool(centro.ubicacion_validada)) if centro else None,
         abierta=_jornada_out(abierta) if abierta else None,
         recientes=[_jornada_out(j) for j in rows if j.estado != "ABIERTA"], ahora=_now().isoformat())
 
@@ -96,6 +105,8 @@ def _check_place(db, practica, body: UbicacionRequest):
         raise HTTPException(409, "Tu práctica todavía no tiene un centro asociado. Consulta con la coordinación.")
     if centro.latitud is None or centro.longitud is None:
         raise HTTPException(409, "Primero registra la ubicación de tu centro en Más → Centro y supervisor.")
+    if not centro.ubicacion_validada:
+        raise HTTPException(409, "La ubicación que elegiste en el mapa está pendiente de validación por la coordinación.")
     _precision(body)
     distancia = distancia_m(centro.latitud, centro.longitud, body.latitud, body.longitud)
     radio = centro.radio_m or 150
@@ -110,24 +121,86 @@ def _check_place(db, practica, body: UbicacionRequest):
 
 
 @router.put("/empresa/mine/ubicacion", response_model=EmpresaOut)
-def fijar_ubicacion(body: UbicacionRequest, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+def fijar_ubicacion(body: UbicacionCentroRequest, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     if current_user.role.value != "ALUMNO":
         raise HTTPException(403, "Solo el practicante registra la ubicación de su centro.")
     centro = db.query(Empresa).filter(Empresa.practicante_id == current_user.id).with_for_update().first()
     if centro is None:
         raise HTTPException(404, "Primero registra los datos de tu centro.")
     if centro.latitud is not None:
-        if distancia_m(centro.latitud, centro.longitud, body.latitud, body.longitud) < 1:
+        same = distancia_m(centro.latitud, centro.longitud, body.latitud, body.longitud) < 1
+        if same and (centro.ubicacion_origen or "GPS") == body.origen:
             return _empresa_out(centro)
-        raise HTTPException(409, "La ubicación del centro ya está registrada. Si cambió, pide a la coordinación que la corrija.")
-    _precision(body)
+        if centro.ubicacion_validada:
+            raise HTTPException(409, "La ubicación del centro ya está registrada y validada. Si cambió, pide a la coordinación que la corrija.")
+    if body.origen == "GPS":
+        _precision(body)
     nombre = f"{current_user.nombres} {current_user.apellidos}"
     centro.latitud, centro.longitud = body.latitud, body.longitud
     centro.ubicacion_fecha, centro.ubicacion_por = _now(), nombre
+    centro.ubicacion_origen, centro.ubicacion_validada = body.origen, 1 if body.origen == "GPS" else 0
     db.add(Auditoria(user_id=current_user.id, user_nombre=nombre, accion="CENTRO_UBICACION",
-        detalle=f"Ubicación del centro {centro.id} registrada por el practicante (±{round(body.precision)} m)."))
+        detalle=f"Ubicación del centro {centro.id} registrada por el practicante "
+                + (f"con GPS en el lugar (±{round(body.precision)} m)." if body.origen == "GPS" else "desde el mapa; pendiente de validación.")))
     db.commit()
     return _empresa_out(centro)
+
+
+# ── Enlaces de Google Maps y coordenadas ──────────────────────────────────────
+
+_PAIR = r"(-?\d{1,2}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)"
+_PATTERNS = [r"!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)", r"@" + _PAIR,
+             r"[?&](?:q|query|ll|destination|center)=(?:loc:)?" + _PAIR, r"^\s*" + _PAIR + r"\s*$"]
+_SHORT_HOSTS = {"maps.app.goo.gl", "goo.gl", "g.co"}
+_GOOGLE_HOSTS = re.compile(r"^(www\.)?google\.[a-z.]+$|^maps\.google\.[a-z.]+$")
+
+
+def coordenadas(texto: str):
+    """Extrae (lat, lng) de coordenadas sueltas o de un enlace largo de Google Maps; None si no hay."""
+    value = unquote(texto.strip())
+    for pattern in _PATTERNS:
+        m = re.search(pattern, value)
+        if m:
+            lat, lng = float(m.group(1)), float(m.group(2))
+            if -90 <= lat <= 90 and -180 <= lng <= 180:
+                return lat, lng
+    return None
+
+
+def _seguir_enlace_corto(url: str) -> str:
+    """Sigue redirecciones solo dentro de dominios de Google (evita SSRF)."""
+    for _ in range(5):
+        parsed = urlparse(url)
+        host = (parsed.hostname or "").lower()
+        if parsed.scheme != "https" or not (host in _SHORT_HOSTS or _GOOGLE_HOSTS.match(host)):
+            raise HTTPException(422, "El enlace no es de Google Maps.")
+        if coordenadas(url):
+            return url
+        r = requests.get(url, allow_redirects=False, timeout=6, headers={"User-Agent": "Mozilla/5.0 PracticasCC"})
+        nxt = r.headers.get("Location")
+        if not nxt:
+            return url
+        url = urljoin(url, nxt)
+    return url
+
+
+@router.post("/empresa/ubicacion/resolver")
+def resolver_mapa(body: ResolverMapaRequest, current_user: User = Depends(get_current_user)):
+    """Convierte un enlace de Google Maps (también los cortos de "Compartir") o unas coordenadas en un punto."""
+    if current_user.role.value not in ("ALUMNO", "ADMIN"):
+        raise HTTPException(403, "Acción no disponible para tu rol.")
+    texto = body.texto.strip()
+    punto = coordenadas(texto)
+    if punto is None:
+        m = re.search(r"https://\S+", texto)
+        if m:
+            try:
+                punto = coordenadas(_seguir_enlace_corto(m.group(0)))
+            except requests.RequestException:
+                raise HTTPException(422, "No pudimos abrir el enlace. Copia las coordenadas desde Google Maps e inténtalo de nuevo.")
+    if punto is None:
+        raise HTTPException(422, "No encontramos coordenadas. En Google Maps mantén presionado el punto y copia las coordenadas (por ejemplo -16.3988, -71.5369).")
+    return {"latitud": round(punto[0], 7), "longitud": round(punto[1], 7)}
 
 
 @router.put("/admin/centros/{empresa_id}/ubicacion", response_model=EmpresaOut)
@@ -139,12 +212,22 @@ def corregir_ubicacion(empresa_id: str, body: UbicacionAdminRequest, db: Session
     if centro is None:
         raise HTTPException(404, "Centro no disponible.")
     nombre = f"{current_user.nombres} {current_user.apellidos}"
+    misma = (body.latitud is not None and centro.latitud is not None
+             and distancia_m(centro.latitud, centro.longitud, body.latitud, body.longitud) < 1)
+    if body.latitud is None:
+        centro.ubicacion_origen, centro.ubicacion_validada = None, 0
+        centro.ubicacion_fecha = centro.ubicacion_por = None
+    elif not misma:
+        centro.ubicacion_origen, centro.ubicacion_fecha, centro.ubicacion_por = "ADMIN", _now(), nombre
     centro.latitud, centro.longitud, centro.radio_m = body.latitud, body.longitud, body.radio
-    centro.ubicacion_fecha = _now() if body.latitud is not None else None
-    centro.ubicacion_por = nombre if body.latitud is not None else None
+    if body.latitud is not None:
+        centro.ubicacion_validada = 1
+    if body.latitud is None:
+        detalle = f"ubicación borrada; el practicante debe registrarla de nuevo. Radio {body.radio} m."
+    else:
+        detalle = f"ubicación {'validada' if misma else 'corregida y validada'}, radio {body.radio} m."
     db.add(Auditoria(user_id=current_user.id, user_nombre=nombre, accion="CENTRO_UBICACION",
-        detalle=f"Centro {centro.id}: " + (f"ubicación corregida, radio {body.radio} m." if body.latitud is not None
-                                           else f"ubicación borrada; el practicante debe registrarla de nuevo. Radio {body.radio} m.")))
+        detalle=f"Centro {centro.id}: {detalle}"))
     db.commit()
     return _empresa_out(centro)
 
